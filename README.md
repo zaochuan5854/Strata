@@ -8,6 +8,12 @@
 <h3 align="center">Run powerful AI on your own computer.</h3>
 <p align="center">Chat, code and work with images, locally.</p>
 
+> **This is a local fork, v0.2.28.1.** It is Strata 0.2.28 with PR
+> [#3800](https://github.com/Niko1221/Strata/pull/3800) (grammar-constrained JSON decoding: the engine's
+> token-mask exchange with `llguidance`) merged on top. The Terminal says 0.2.28.1 while the app stays 0.2.28,
+> as for any Terminal-side patch. Unlike upstream, this fork's runtime packages install `llguidance` (1.9.1)
+> automatically, so constrained decoding works after a normal setup with no extra pip step.
+
 <p align="center">
   <a href="#models">Models</a> · <a href="#install"><b>Install</b></a> ·
   <a href="#hardware">Hardware</a> · <a href="#tools">Tools</a> ·

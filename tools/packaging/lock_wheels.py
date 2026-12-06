@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -45,6 +47,19 @@ TARGETS = {
 }
 PYTHON = "3.12"
 ABI = "cp312"
+
+#: Direct pins that ship only cp39-abi3 wheels (no cp312 build): pip's cross-target tag set
+#: (`--python-version 3.12 --abi cp312`) cannot see them, so they are fetched by filename from PyPI and hashed
+#: here.  On the target's own Python 3.12 the same wheel installs normally from the lock.
+ABI3_ONLY = {"llguidance"}
+
+#: What a cp39-abi3 wheel's filename must contain for each target.
+_PLATFORM_WORDS = {
+    "windows-x86_64": ("win_amd64",),
+    "linux-x86_64": ("manylinux", "x86_64"),
+    "linux-aarch64": ("manylinux", "aarch64"),
+    "darwin-arm64": ("macosx", "arm64"),
+}
 
 
 def lock_path(target: str) -> Path:
@@ -91,6 +106,33 @@ def _dropped_for_target(target: str) -> set[str]:
     return dropped - kept
 
 
+def _abi3_wheels(target: str, names: set[str], dest: Path) -> None:
+    """Download the cp39-abi3 wheel of each `names` pin for `target` into `dest` (PyPI JSON API, the filename
+    chosen by the target's platform words), checking the JSON API's SHA-256.  Nothing happens for a name that
+    shipped a cp312 wheel: pip already fetched it."""
+    versions: dict[str, str] = {}
+    for fname in INPUTS:
+        for line in (ROOT / fname).read_text(encoding="utf-8").splitlines():
+            line = line.split(" #")[0].strip()
+            m = re.match(r"^([A-Za-z0-9_.-]+)==([^\s;]+)", line)
+            if m and norm(m.group(1)) in names:
+                versions[norm(m.group(1))] = m.group(2)
+    words = _PLATFORM_WORDS[target]
+    for name, version in sorted(versions.items()):
+        with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=60) as fh:
+            meta = json.load(fh)
+        chosen = [u for u in meta.get("urls", [])
+                  if "cp39-abi3" in u["filename"] and all(w in u["filename"] for w in words)]
+        if not chosen:
+            raise SystemExit(f"no cp39-abi3 wheel for {name} {version} on {target}")
+        for u in chosen:
+            path = dest / u["filename"]
+            urllib.request.urlretrieve(u["url"], path)
+            digest = (u.get("digests") or {}).get("sha256")
+            if digest and sha256(path) != digest:
+                raise SystemExit(f"{u['filename']} does not match its PyPI SHA-256")
+
+
 def build_lock(target: str) -> str:
     spec = TARGETS[target]
     with tempfile.TemporaryDirectory(prefix="strata-lock-") as tmp:
@@ -101,6 +143,8 @@ def build_lock(target: str) -> str:
         for name in INPUTS:
             cmd += ["-r", str(ROOT / name)]
         subprocess.run(cmd, check=True)
+        have = {norm(w.name.split("-")[0]) for w in Path(tmp).glob("*.whl")}
+        _abi3_wheels(target, ABI3_ONLY - have, Path(tmp))
         wheels: dict[str, tuple[str, list[str]]] = {}
         for whl in sorted(Path(tmp).glob("*.whl")):
             name, version = whl.name.split("-")[:2]
@@ -132,6 +176,12 @@ def download_locked(target: str, dest: Path) -> int:
     for p in spec["platforms"]:
         cmd += ["--platform", p]
     subprocess.run(cmd, check=True)
+    have = {norm(w.name.split("-")[0]) for w in dest.glob("*.whl")}
+    _abi3_wheels(target, ABI3_ONLY - have, dest)
+    allowed = set(re.findall(r"--hash=sha256:([0-9a-f]{64})", lock_path(target).read_text(encoding="utf-8")))
+    for whl in dest.glob("*.whl"):
+        if norm(whl.name.split("-")[0]) in ABI3_ONLY and sha256(whl) not in allowed:
+            raise SystemExit(f"{whl.name} does not match the lock's SHA-256")
     count = len(list(dest.glob("*.whl")))
     print(f"{count} wheels in {dest}")
     return 0

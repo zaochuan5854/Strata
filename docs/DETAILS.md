@@ -703,7 +703,8 @@ This is **schema prompting followed by server validation** on the ordinary path.
 installs it with the runtime packages; an older install without it can add it with `pip install llguidance` into the
 venv, and without it nothing else changes), the chat route's JSON formats are also **grammar-constrained**: before every generation window the engine asks the server
 (MQ) and the server answers with the tokens the grammar allows (MK) or free sampling (MF), so every emitted token
-advances the schema; a turn that opens a tool call leaves the grammar. On a batching engine (`--batch` / `parallel`)
+advances the schema; a turn that opens a tool call leaves the grammar. An image request (`GENI`) takes the same
+mask on the solo path. On a batching engine (`--batch` / `parallel`)
 the masks work too: a constrained request runs on the engine's solo path only, never inside a batch slot and never
 with a mask on a `BGEN` line, and it waits for the slots to empty while other requests decode; constrained requests
 run one at a time, the ordinary batch of unconstrained requests is untouched. Without the engine support or the package

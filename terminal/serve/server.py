@@ -2340,6 +2340,8 @@ class StrataEngine:
                                    split=getattr(self, "split_engine", False),
                                    q4s=getattr(self, "q4s_engine", False))   # (the hold's key goes on per leg: leg_keys below)
         c = (sampling or {}).get(constrain.KEY) if self.supports_mask and not embeddings else None
+        # GENI keeps the batch path: a masked request would have to run solo, and BGEN/BGENI
+        # never answer MQ, so an image request is not masked on a batching engine.
         # a masked request runs on the solo path only: a mask is never sent on a
         # BGEN - the engine parses the mask key for BGEN too and would wait on stdin for the MQ answer the batch
         # admission read never gives, so engine and server would wait on each other.
@@ -3006,11 +3008,13 @@ class StrataEngine:
         self.lp_lines = LPLines(cancel)
         carry = NO_LINE                  # a line read for a token's LP line, held until it is used
         # an image request takes the same sampling keys as text (#75: it used to decode greedily whatever was asked)
-        head = f"GENI {int(max_new)}{self.sampling_keys(sampling or {}, hy4=getattr(self, 'hy4_engine', False), inkling=getattr(self, 'inkling_engine', False), ling32=getattr(self, 'ling32_engine', False), split=getattr(self, 'split_engine', False), q4s=getattr(self, 'q4s_engine', False))} {embeddings}" if embeddings else \
-            f"GEN {int(max_new)}{self.sampling_keys(sampling or {}, hy4=getattr(self, 'hy4_engine', False), inkling=getattr(self, 'inkling_engine', False), ling32=getattr(self, 'ling32_engine', False), split=getattr(self, 'split_engine', False), q4s=getattr(self, 'q4s_engine', False))}"
-        c = (sampling or {}).get(constrain.KEY) if self.supports_mask and not embeddings else None
-        if c is not None:
-            head += " mask=1"                               # the engine asks MQ before every window
+        keys = self.sampling_keys(sampling or {}, hy4=getattr(self, 'hy4_engine', False), inkling=getattr(self, 'inkling_engine', False), ling32=getattr(self, 'ling32_engine', False), split=getattr(self, 'split_engine', False), q4s=getattr(self, 'q4s_engine', False))
+        c = (sampling or {}).get(constrain.KEY) if self.supports_mask else None
+        # GENI: the engine stops reading request keys at the first token without '=' (the embeddings file
+        # path), so mask=1 must come before it; text keeps the key after the sampling keys.
+        mask = " mask=1" if c is not None else ""
+        head = f"GENI {int(max_new)}{keys}{mask} {embeddings}" if embeddings else \
+            f"GEN {int(max_new)}{keys}{mask}"
         if prefill_only:                                 # split serving (serve/split.py): read the prompt, make no token
             if embeddings or int(max_new) != 0:
                 raise ValueError("prefill_only is a text prompt and max_new 0")
